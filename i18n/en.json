@@ -14,8 +14,8 @@
     "other": "Online · %1 models loaded"
   },
   "hero.onlineVersion": {
-    "one": "Lemonade %1 · %2 model loaded",
-    "other": "Lemonade %1 · %2 models loaded"
+    "one": "Lemonade %1 · %2 model",
+    "other": "Lemonade %1 · %2 models"
   },
   "hero.edit": "Change server (e)",
   "hero.openWeb": "Open the web monitor (o)",
@@ -57,5 +57,5 @@
   "tokens.prompt": "Prompt",
   "tokens.cached": "Cached",
   "offline.help": "Is lemonade running there? Check the address with e, or middle-click the bar icon to retry.",
-  "panel.keys": "r refresh · e server · o web monitor · right-click opens the web monitor"
+  "panel.keys": "r refresh · e server · o web monitor"
 }

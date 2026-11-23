@@ -229,7 +229,7 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(380))
+    contentWidth: panel.fittedContentWidth(Style.space(420))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     // Built when the panel opens, so a closed panel costs nothing.
@@ -591,6 +591,7 @@ Panel {
           opacity: 0.4
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
         }
       }
     }
