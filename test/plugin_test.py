@@ -86,14 +86,25 @@ class MotionAndLayoutTest(unittest.TestCase):
 
 class NetworkTest(unittest.TestCase):
     def test_requests_only_go_to_the_normalized_server(self):
-        self.assertEqual(QML.count("xhr.open("), 1)
-        self.assertIn('xhr.open("GET", target + path)', QML)
-        self.assertIn("var target = root.server", QML)
+        opens = re.findall(r"xhr\.open\((.+)\)", QML)
+        self.assertEqual(len(opens), 2)
+        self.assertIn('"GET", target + path', opens)
+        self.assertTrue(all("target +" in o for o in opens), opens)
+        self.assertEqual(QML.count("var target = root.server"), 2)
         self.assertIn("Model.normalizeServer(setting(", QML)
 
-    def test_only_read_endpoints(self):
+    def test_polling_only_reads(self):
         paths = set(re.findall(r'fetchJson\("([^"]+)"', QML))
-        self.assertEqual(paths, {"/api/v1/health", "/api/v1/stats", "/api/v1/system-stats", "/api/v1/system-info"})
+        self.assertEqual(paths, {"/api/v1/health", "/api/v1/stats", "/api/v1/system-stats",
+                                 "/api/v1/system-info", "/api/v1/models"})
+
+    def test_the_only_writes_are_load_and_unload_on_a_click(self):
+        post = re.search(r'xhr\.open\("POST", (.+)\)', QML).group(1)
+        self.assertEqual(set(re.findall(r'"(/api/[^"]+)"', post)), {"/api/v1/load", "/api/v1/unload"})
+        self.assertIn("xhr.send(JSON.stringify({ model_name: name }))", QML)
+        # Only buttons and the picker start them, never the poll timer.
+        callers = re.findall(r"root\.(?:un)?loadModel\(", QML)
+        self.assertEqual(len(callers), 2)
 
     def test_responses_are_bounded(self):
         self.assertIn("responseText.length > root.maxBytes", QML)

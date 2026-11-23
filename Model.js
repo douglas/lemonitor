@@ -117,6 +117,50 @@ function cleanSystemInfo(raw) {
   }
 }
 
+var MAX_CATALOG = 500
+
+// GET /api/v1/models: the downloaded models that can be loaded.
+function cleanModelList(raw) {
+  var list = raw && Array.isArray(raw.data) ? raw.data.slice(0, MAX_CATALOG) : []
+  return list.filter(function(m) {
+    return m && m.downloaded !== false && text(m.id) !== "" && /^[\w.:\/@+-]+$/.test(text(m.id))
+  }).map(function(m) {
+    var labels = Array.isArray(m.labels) ? m.labels : []
+    return {
+      id: text(m.id),
+      recipe: text(m.recipe, 24),
+      labels: labels.filter(function(l) { return typeof l === "string" }).slice(0, 8).map(function(l) { return l.slice(0, 24) }),
+      sizeGb: num(m.size, 1e5)
+    }
+  })
+}
+
+// Picker options: models not loaded yet, sorted by name.
+// formatNumber follows the shell language.
+function loadOptions(catalog, loaded, formatNumber) {
+  var fmt = formatNumber || function(v, d) { return v.toFixed(d) }
+  var have = {}
+  ;(loaded || []).forEach(function(m) { have[m.name] = true })
+  return (catalog || []).filter(function(m) { return !have[m.id] }).sort(function(a, b) {
+    return a.id.toLowerCase() < b.id.toLowerCase() ? -1 : 1
+  }).map(function(m) {
+    var bits = []
+    if (m.sizeGb > 0) bits.push(fmt(m.sizeGb, m.sizeGb >= 10 ? 0 : 1) + " GB")
+    var tags = m.labels.filter(function(l) { return l !== "custom" && l !== "hot" })
+    if (tags.length > 0) bits.push(tags.slice(0, 3).join(", "))
+    else if (m.recipe !== "") bits.push(m.recipe)
+    return { value: m.id, label: m.id, description: bits.join(" · ") }
+  })
+}
+
+// Lemonade errors come as {"error": "text"} or {"error": {"message": "text"}}.
+function errorMessage(raw, status) {
+  var e = raw && raw.error
+  var msg = typeof e === "string" ? e : (e && typeof e.message === "string" ? e.message : "")
+  msg = msg.replace(/\s+/g, " ").trim().slice(0, 200)
+  return msg !== "" ? msg : (status ? "HTTP " + status : "no answer")
+}
+
 // Append a sample and keep the newest `cap`.
 function push(list, value, cap) {
   var out = (Array.isArray(list) ? list : []).concat([Number(value) || 0])
@@ -176,6 +220,9 @@ if (typeof module !== "undefined") {
     cleanStats: cleanStats,
     cleanHealth: cleanHealth,
     cleanSystemInfo: cleanSystemInfo,
+    cleanModelList: cleanModelList,
+    loadOptions: loadOptions,
+    errorMessage: errorMessage,
     push: push,
     barSpeed: barSpeed,
     load: load,

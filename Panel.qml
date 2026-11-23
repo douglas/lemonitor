@@ -38,6 +38,11 @@ Panel {
   property var cpuHistory: []
   property var pending: ({})
   property bool editing: false
+  // Downloaded models, read when the panel opens and after a load or unload.
+  property var catalog: []
+  // Model name -> "loading" or "unloading" while a request runs.
+  property var modelOps: ({})
+  property string modelError: ""
 
   readonly property real speed: Model.barSpeed(stats)
   readonly property bool generating: online && !!stats && stats.active > 0
@@ -115,6 +120,64 @@ Panel {
     })
   }
 
+  // ------------------------------------------------------------ models
+
+  function fetchCatalog() {
+    fetchJson("/api/v1/models", function(data) {
+      if (data) root.catalog = Model.cleanModelList(data)
+    })
+  }
+
+  function setOp(name, op) {
+    var next = {}
+    for (var k in modelOps) if (k !== name) next[k] = modelOps[k]
+    if (op) next[name] = op
+    modelOps = next
+  }
+
+  // POST {"model_name": name} to /api/v1/load or /api/v1/unload. Loading a
+  // big model takes minutes, so there is no timeout; the answer is bounded.
+  function modelRequest(op, name) {
+    var target = root.server
+    if (target === "" || modelOps[name]) return
+    modelError = ""
+    setOp(name, op)
+    var xhr = new XMLHttpRequest()
+    xhr.onreadystatechange = function() {
+      if (xhr.readyState === XMLHttpRequest.LOADING && xhr.responseText.length > 65536) { xhr.abort(); return }
+      if (xhr.readyState !== XMLHttpRequest.DONE) return
+      if (target !== root.server) return
+      root.setOp(name, "")
+      if (xhr.status < 200 || xhr.status >= 300) {
+        var data = null
+        if (xhr.responseText.length <= 65536) {
+          try { data = JSON.parse(xhr.responseText) } catch (e) {}
+        }
+        var template = op === "loading" ? strings.t("models.loadFailed") : strings.t("models.unloadFailed")
+        root.modelError = template.arg(name).arg(Model.errorMessage(data, xhr.status))
+      }
+      root.poll()
+      root.fetchCatalog()
+    }
+    xhr.open("POST", target + (op === "loading" ? "/api/v1/load" : "/api/v1/unload"))
+    xhr.setRequestHeader("Content-Type", "application/json")
+    xhr.send(JSON.stringify({ model_name: name }))
+  }
+
+  function loadModel(name) { modelRequest("loading", name) }
+  function unloadModel(name) { modelRequest("unloading", name) }
+
+  // Models being loaded that the server does not list yet.
+  readonly property var loadingRows: {
+    var out = []
+    for (var name in modelOps) {
+      if (modelOps[name] !== "loading") continue
+      var listed = models.some(function(m) { return m.name === name })
+      if (!listed) out.push(name)
+    }
+    return out
+  }
+
   function resetData() {
     for (var p in pending) pending[p].xhr.abort()
     pending = ({})
@@ -122,6 +185,9 @@ Panel {
     sys = null
     health = null
     info = null
+    catalog = []
+    modelOps = ({})
+    modelError = ""
     online = false
     everConnected = false
     tpsHistory = []
@@ -196,7 +262,10 @@ Panel {
     close()
   }
 
-  onOpenedChanged: if (!opened) editing = false
+  onOpenedChanged: {
+    if (opened) fetchCatalog()
+    else editing = false
+  }
 
   // ------------------------------------------------------------ bar
 
@@ -239,13 +308,14 @@ Panel {
       id: keys
       implicitHeight: column.implicitHeight
       anchors.fill: parent
-      blocked: serverField.activeFocus
+      blocked: serverField.activeFocus || loadPicker.popupOpen
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
         if (t === "r") root.poll()
         else if (t === "e") root.startEditing()
         else if (t === "o") root.openWebMonitor()
+        else if (t === "l" && root.online) loadPicker.open()
       }
 
       Column {
@@ -503,7 +573,7 @@ Panel {
           }
 
           Text {
-            visible: root.models.length === 0
+            visible: root.models.length === 0 && root.loadingRows.length === 0
             textFormat: Text.PlainText
             width: parent.width
             text: strings.t("models.none")
@@ -516,11 +586,14 @@ Panel {
           Repeater {
             model: root.models
             UI.StatRow {
+              id: modelRow
               required property var modelData
+              readonly property string op: root.modelOps[modelData.name] || ""
               width: parent.width
               label: modelData.name
               detail: [modelData.type, modelData.device].filter(function(s) { return s !== "" && s !== "none" }).join(" · ")
-              value: modelData.busy ? strings.t("models.busy")
+              value: op === "unloading" ? strings.t("models.unloading")
+                : modelData.busy ? strings.t("models.busy")
                 : !modelData.ready ? strings.t("models.loading")
                 : modelData.pinned ? strings.t("models.pinned")
                 : strings.t("models.ready")
@@ -528,7 +601,61 @@ Panel {
               dot: modelData.busy ? Commons.Color.accent : "transparent"
               foreground: root.foreground
               fontFamily: root.fontFamily
+              trailing: Component {
+                PanelActionButton {
+                  iconText: "\u{f01ea}"
+                  tooltipText: strings.t("models.unload")
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  enabled: modelRow.op === ""
+                  opacity: enabled ? 1 : 0.4
+                  onClicked: root.unloadModel(modelRow.modelData.name)
+                }
+              }
             }
+          }
+
+          // Models whose load request is still running.
+          Repeater {
+            model: root.loadingRows
+            UI.StatRow {
+              required property var modelData
+              width: parent.width
+              label: modelData
+              value: strings.t("models.loading")
+              boldValue: false
+              dot: Commons.Color.accent
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+          }
+
+          SearchableDropdown {
+            id: loadPicker
+            width: parent.width
+            showLabel: false
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            triggerLabel: strings.t("models.loadPicker")
+            placeholderText: strings.t("models.search")
+            emptyText: strings.t("models.noMatches")
+            options: Model.loadOptions(root.catalog, root.models, root.fmt)
+            value: ""
+            onChanged: function(picked) {
+              loadPicker.value = ""
+              if (picked !== "") root.loadModel(picked)
+            }
+          }
+
+          Text {
+            visible: root.modelError !== ""
+            textFormat: Text.PlainText
+            width: parent.width
+            text: root.modelError
+            color: Commons.Color.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
           }
         }
 

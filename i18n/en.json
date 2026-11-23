@@ -46,7 +46,7 @@
   "models.title": "Loaded models",
   "models.none": "No models loaded",
   "models.busy": "busy",
-  "models.loading": "loading",
+  "models.loading": "loading…",
   "models.pinned": "pinned",
   "models.ready": "ready",
   "tokens.title": "Tokens",
@@ -56,5 +56,12 @@
   "tokens.prompt": "Prompt",
   "tokens.cached": "Cached",
   "offline.help": "Is lemonade running there? Check the address with e, or middle-click the bar icon to retry.",
-  "panel.keys": "r refresh · e server · o web monitor"
+  "panel.keys": "r refresh · l load · e server · o web monitor",
+  "models.unload": "Unload",
+  "models.unloading": "unloading…",
+  "models.loadPicker": "Load a model… (l)",
+  "models.search": "Search downloaded models",
+  "models.noMatches": "No downloaded model matches",
+  "models.loadFailed": "Could not load %1: %2",
+  "models.unloadFailed": "Could not unload %1: %2"
 }

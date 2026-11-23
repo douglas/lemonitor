@@ -80,6 +80,40 @@ test("the lemon ripens with load", () => {
   assert.equal(M.loadColor(3, true), "#af4444")
 })
 
+test("cleanModelList keeps downloaded models with sane ids", () => {
+  const list = M.cleanModelList({ data: [
+    { id: "Qwen3.6-35B-A3B-GGUF", downloaded: true, recipe: "llamacpp", labels: ["custom", "chat", "vision", 7], size: 20.6 },
+    { id: "not-here", downloaded: false },
+    { id: "bad id; rm -rf", downloaded: true },
+    { id: "kokoro-v1", downloaded: true, recipe: "kokoro", labels: ["tts"] },
+    null
+  ] })
+  assert.deepEqual(list.map(m => m.id), ["Qwen3.6-35B-A3B-GGUF", "kokoro-v1"])
+  assert.deepEqual(list[0].labels, ["custom", "chat", "vision"])
+  assert.equal(M.cleanModelList({ data: Array(900).fill({ id: "m" }) }).length, 500)
+  assert.deepEqual(M.cleanModelList("junk"), [])
+})
+
+test("loadOptions hides loaded models and describes the rest", () => {
+  const catalog = M.cleanModelList({ data: [
+    { id: "zeta", labels: ["custom", "chat", "vision"], size: 20.6 },
+    { id: "Alpha", recipe: "kokoro", labels: [] },
+    { id: "loaded-one", labels: ["chat"] }
+  ] })
+  const opts = M.loadOptions(catalog, [{ name: "loaded-one" }])
+  assert.deepEqual(opts.map(o => o.value), ["Alpha", "zeta"])
+  assert.equal(opts[0].description, "kokoro")
+  assert.equal(opts[1].description, "21 GB · chat, vision")
+})
+
+test("errorMessage reads both Lemonade error shapes", () => {
+  assert.equal(M.errorMessage({ error: "Model not loaded: x" }), "Model not loaded: x")
+  assert.equal(M.errorMessage({ error: { message: "nope\n  really" } }), "nope really")
+  assert.equal(M.errorMessage(null, 500), "HTTP 500")
+  assert.equal(M.errorMessage(null, 0), "no answer")
+  assert.equal(M.errorMessage({ error: "x".repeat(999) }).length, 200)
+})
+
 test("push keeps the newest samples", () => {
   assert.deepEqual(M.push([1, 2, 3], 4, 3), [2, 3, 4])
   assert.deepEqual(M.push(null, "x", 3), [0])
