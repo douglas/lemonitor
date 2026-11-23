@@ -129,6 +129,28 @@ function barSpeed(stats) {
   return stats.active > 0 && stats.liveTps > 0 ? stats.liveTps : stats.tps
 }
 
+// How busy the server is, 0-100: the busier of its GPU and NPU.
+function load(sys) {
+  return sys ? Math.max(sys.gpu, sys.npu) : 0
+}
+
+// The lemon ripens with load: -1 idle (bar colour), then green, yellow,
+// orange, red. A running request always shows at least green.
+function loadGrade(value, generating) {
+  var n = Math.round(Math.max(0, Math.min(100, Number(value) || 0)))
+  if (n < 5) return generating ? 0 : -1
+  return n < 25 ? 0 : (n < 60 ? 1 : (n < 85 ? 2 : 3))
+}
+
+var LOAD_DARK = ["#72ca9b", "#e8c95a", "#da9c6c", "#d67471"]
+var LOAD_LIGHT = ["#277944", "#8a6d00", "#9c6019", "#af4444"]
+
+// "" means "use the bar's own colour".
+function loadColor(grade, lightTheme) {
+  if (grade < 0 || grade > 3) return ""
+  return (lightTheme ? LOAD_LIGHT : LOAD_DARK)[grade]
+}
+
 // 1234 -> "1.2K", for token totals. formatNumber follows the shell language.
 function compact(value, formatNumber) {
   var fmt = formatNumber || function(v, d) { return v.toFixed(d) }
@@ -156,6 +178,9 @@ if (typeof module !== "undefined") {
     cleanSystemInfo: cleanSystemInfo,
     push: push,
     barSpeed: barSpeed,
+    load: load,
+    loadGrade: loadGrade,
+    loadColor: loadColor,
     compact: compact
   }
 }

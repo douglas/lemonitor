@@ -1,10 +1,9 @@
 {
-  "bar.speed": "%1 tok/s",
   "tooltip.offline": "Lemonade at %1 is not answering",
-  "tooltip.idle": "Lemonade at %1 is idle",
+  "tooltip.idle": "Lemonade at %1 · load %2%",
   "tooltip.generating": {
-    "one": "Lemonade at %1 is serving %2 request",
-    "other": "Lemonade at %1 is serving %2 requests"
+    "one": "Lemonade at %1 · %2 request running · load %3%",
+    "other": "Lemonade at %1 · %2 requests running · load %3%"
   },
   "hero.noServer": "No Lemonade server set",
   "hero.offline": "Not reachable",

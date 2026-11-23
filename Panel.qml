@@ -42,6 +42,11 @@ Panel {
   readonly property real speed: Model.barSpeed(stats)
   readonly property bool generating: online && !!stats && stats.active > 0
   readonly property var models: health ? health.models : []
+  readonly property real load: online ? Model.load(sys) : 0
+  readonly property bool lightTheme: Commons.Color.bar.background.hslLightness > 0.5
+  readonly property string loadHex: online ? Model.loadColor(Model.loadGrade(load, generating), lightTheme) : ""
+  readonly property color barColor: loadHex !== "" ? loadHex : (bar ? bar.barForeground : Commons.Color.foreground)
+  readonly property color heroColor: loadHex !== "" ? loadHex : foreground
 
   function fmt(value, decimals) { return Commons.I18n.formatNumber(value, decimals) }
   function gb(value) { return fmt(value, value >= 100 ? 0 : 1) }
@@ -202,17 +207,14 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    // Robot head, then the generation speed once the server has served one.
-    text: root.online && root.stats && root.stats.requests > 0
-      ? "󰚩 " + strings.t("bar.speed").arg(root.fmt(root.speed, root.speed < 10 ? 1 : 0))
-      : "󰚩"
+    // A lemon (fa-lemon) that ripens from the bar colour to red with load.
+    text: ""
+    foreground: root.barColor
     dimmed: !root.online
-    active: root.generating
-    activeColor: Commons.Color.accent
     tooltipText: !root.online ? strings.t("tooltip.offline").arg(root.server)
       : root.generating && root.i18nReady ? strings.tn("tooltip.generating", root.stats.active).arg(root.server)
-        .arg(Commons.I18n.formatNumber(root.stats.active))
-      : strings.t("tooltip.idle").arg(root.server)
+        .arg(Commons.I18n.formatNumber(root.stats.active)).arg(root.fmt(root.load, 0))
+      : strings.t("tooltip.idle").arg(root.server).arg(root.fmt(root.load, 0))
     onPressed: function(b) {
       if (b === Qt.RightButton) root.openWebMonitor()
       else if (b === Qt.MiddleButton) root.poll()
@@ -257,8 +259,8 @@ Panel {
           fontFamily: root.fontFamily
           iconComponent: Text {
             textFormat: Text.PlainText
-            text: "󰚩"
-            color: root.generating ? Commons.Color.accent : root.foreground
+            text: ""
+            color: root.heroColor
             opacity: root.online ? 1 : 0.5
             font.family: root.fontFamily
             font.pixelSize: Style.font.display

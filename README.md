@@ -2,7 +2,7 @@
 
 An [Omarchy](https://omarchy.org) bar widget that watches a [Lemonade](https://lemonade-server.ai) AI server, like the server's own **Monitor > Performance** page.
 
-- **Bar:** a robot glyph with the generation speed (tok/s). It lights up in the accent colour while the server is generating and dims when the server stops answering.
+- **Bar:** a lemon that ripens with server load (the busier of GPU and NPU): bar colour when idle, then green, yellow, orange and red at 5, 25, 60 and 85%. It dims when the server stops answering; hover for the load and running requests.
 - **Panel:** live and last speed, time to first token, request count, a speed history; GPU, CPU and NPU load with a GPU history; memory and VRAM; the loaded models (busy, pinned, ready); token totals since the server started.
 
 ## Install

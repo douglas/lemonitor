@@ -69,6 +69,17 @@ test("cleanSystemInfo parses total memory and the NPU", () => {
   assert.equal(M.cleanSystemInfo({ "Physical Memory": "lots" }).ramTotalGb, 0)
 })
 
+test("the lemon ripens with load", () => {
+  assert.equal(M.load({ gpu: 12, npu: 40 }), 40)
+  assert.equal(M.load(null), 0)
+  assert.deepEqual([0, 4, 5, 24, 25, 59, 60, 84, 85, 100, 150].map(v => M.loadGrade(v, false)),
+    [-1, -1, 0, 0, 1, 1, 2, 2, 3, 3, 3])
+  assert.equal(M.loadGrade(0, true), 0)
+  assert.equal(M.loadColor(-1, false), "")
+  assert.equal(M.loadColor(1, false), "#e8c95a")
+  assert.equal(M.loadColor(3, true), "#af4444")
+})
+
 test("push keeps the newest samples", () => {
   assert.deepEqual(M.push([1, 2, 3], 4, 3), [2, 3, 4])
   assert.deepEqual(M.push(null, "x", 3), [0])
