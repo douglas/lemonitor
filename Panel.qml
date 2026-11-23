@@ -14,7 +14,7 @@ import "ui" as UI
 Panel {
   id: root
   moduleName: "io.github.douglas.lemonitor"
-  ipcTarget: ""
+  ipcTarget: "io.github.douglas.lemonitor"
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -23,7 +23,8 @@ Panel {
   readonly property string server: Model.normalizeServer(setting("serverUrl", Model.DEFAULT_SERVER))
   readonly property real refreshSeconds: Math.max(0.5, Math.min(60, Number(setting("refreshSeconds", 2)) || 2))
   readonly property color foreground: Commons.Color.popups.text
-  readonly property color barFg: bar ? bar.barForeground : Commons.Color.foreground
+  // strings.tn() reads every catalog layer and throws until all have loaded.
+  readonly property bool i18nReady: !!(strings.englishStrings && strings.baseStrings && strings.languageStrings)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   property var stats: null
@@ -87,9 +88,9 @@ Panel {
   function poll() {
     fetchJson("/api/v1/health", function(data) {
       var next = Model.cleanHealth(data)
+      if (next) root.health = next
       root.online = next !== null
       if (next) {
-        root.health = next
         root.everConnected = true
         if (!root.info) fetchJson("/api/v1/system-info", function(d) { root.info = Model.cleanSystemInfo(d) })
       }
@@ -179,10 +180,10 @@ Panel {
     return true
   }
 
+  // The server field fills itself and takes focus when this turns on.
   function startEditing() {
+    editing = false
     editing = true
-    serverField.text = server
-    Qt.callLater(function() { serverField.forceActiveFocus(); serverField.selectAll() })
   }
 
   function openWebMonitor() {
@@ -209,7 +210,7 @@ Panel {
     active: root.generating
     activeColor: Commons.Color.accent
     tooltipText: !root.online ? strings.t("tooltip.offline").arg(root.server)
-      : root.generating ? strings.tn("tooltip.generating", root.stats.active).arg(root.server)
+      : root.generating && root.i18nReady ? strings.tn("tooltip.generating", root.stats.active).arg(root.server)
         .arg(Commons.I18n.formatNumber(root.stats.active))
       : strings.t("tooltip.idle").arg(root.server)
     onPressed: function(b) {
@@ -227,12 +228,14 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: keys
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
-    PanelKeyCatcher {
+    // Built when the panel opens, so a closed panel costs nothing.
+    content: PanelKeyCatcher {
       id: keys
+      implicitHeight: column.implicitHeight
       anchors.fill: parent
       blocked: serverField.activeFocus
       onCloseRequested: root.close()
@@ -263,7 +266,8 @@ Panel {
           title: root.server !== "" ? root.server : strings.t("hero.noServer")
           meta: !root.online
             ? (root.everConnected ? strings.t("hero.lost") : strings.t("hero.offline"))
-            : root.health.version !== ""
+            : !root.i18nReady ? ""
+            : root.health && root.health.version !== ""
               ? strings.tn("hero.onlineVersion", root.models.length).arg(root.health.version)
                 .arg(Commons.I18n.formatNumber(root.models.length))
               : strings.tn("hero.online", root.models.length).arg(Commons.I18n.formatNumber(root.models.length))
@@ -303,6 +307,15 @@ Panel {
             onAccepted: if (!root.saveServer(text)) invalidNote.visible = true
             onTextEdited: invalidNote.visible = false
             Keys.onEscapePressed: { root.editing = false; keys.forceActiveFocus() }
+            Connections {
+              target: root
+              function onEditingChanged() {
+                if (!root.editing) return
+                serverField.text = root.server
+                invalidNote.visible = false
+                Qt.callLater(function() { serverField.forceActiveFocus(); serverField.selectAll() })
+              }
+            }
           }
 
           Text {
@@ -336,7 +349,7 @@ Panel {
 
           UI.CardHeader {
             title: strings.t("inference.title")
-            detail: root.generating
+            detail: root.generating && root.i18nReady
               ? strings.tn("inference.active", root.stats.active).arg(Commons.I18n.formatNumber(root.stats.active))
               : strings.t("inference.idle")
             foreground: root.foreground
