@@ -1,0 +1,82 @@
+// Unit tests for Model.js. Run: node test/model.test.js
+const assert = require("node:assert/strict")
+const test = require("node:test")
+const M = require("../Model.js")
+
+test("normalizeServer keeps scheme, host and port", () => {
+  assert.equal(M.normalizeServer("http://127.0.0.1:13305/#/monitor/performance"), "http://127.0.0.1:13305")
+  assert.equal(M.normalizeServer("  box.lan:8000 "), "http://box.lan:8000")
+  assert.equal(M.normalizeServer("HTTPS://AI.Example.com/api/v1"), "https://ai.example.com")
+  assert.equal(M.normalizeServer("http://[::1]:13305"), "http://[::1]:13305")
+  assert.equal(M.normalizeServer("localhost"), "http://localhost")
+})
+
+test("normalizeServer refuses what is not an http server", () => {
+  for (const bad of ["", null, undefined, "file:///etc/passwd", "javascript:alert(1)", "ftp://x",
+    "http://user:pw@host", "http://host:99999", "http://-bad", "http://a b", "http://host:0"]) {
+    assert.equal(M.normalizeServer(bad), "", String(bad))
+  }
+})
+
+test("cleanStats bounds numbers and reads the live block", () => {
+  const s = M.cleanStats({ tokens_per_second: 34.9, time_to_first_token: 0.19, request_count_total: 4,
+    output_tokens_total: 66, live: { active_requests: 2, estimated_tokens_per_second: 41 } })
+  assert.equal(s.tps, 34.9)
+  assert.equal(s.active, 2)
+  assert.equal(M.barSpeed(s), 41)
+  assert.equal(M.barSpeed({ ...s, active: 0 }), 34.9)
+  const bad = M.cleanStats({ tokens_per_second: "9", time_to_first_token: -1, live: "x", request_count_total: Infinity })
+  assert.equal(bad.tps, 0)
+  assert.equal(bad.ttft, 0)
+  assert.equal(bad.active, 0)
+  assert.equal(bad.requests, 0)
+  assert.equal(M.cleanStats(null), null)
+})
+
+test("cleanSystemStats clamps percents and bounds the gpu list", () => {
+  const gpus = Array.from({ length: 20 }, () => ({ name: "x".repeat(500), gpu_percent: 150, memory_used_gb: 3,
+    memory_total_gb: 8, memory_type: "shared" }))
+  const s = M.cleanSystemStats({ cpu_percent: 0.6, gpu_percent: 250, npu_percent: -3, memory_gb: 54.2, gpus })
+  assert.equal(s.cpu, 0.6)
+  assert.equal(s.gpu, 100)
+  assert.equal(s.npu, 0)
+  assert.equal(s.gpus.length, 8)
+  assert.equal(s.gpus[0].name.length, 80)
+  assert.equal(s.gpus[0].load, 100)
+  assert.equal(s.gpus[0].shared, true)
+})
+
+test("cleanHealth keeps named models and passes markup through as plain data", () => {
+  const h = M.cleanHealth({ status: "ok", version: "2026.47.1", all_models_loaded: [
+    { model_name: "<img src=https://example.invalid/t>", type: "llm", device: "gpu", status: "ready", is_streaming: true },
+    { model_name: "", type: "llm" },
+    { model_name: "qwen", pinned: true, loaded: true },
+    "junk"
+  ] })
+  assert.equal(h.ok, true)
+  assert.equal(h.models.length, 2)
+  assert.equal(h.models[0].name, "<img src=https://example.invalid/t>")
+  assert.equal(h.models[0].busy, true)
+  assert.equal(h.models[1].ready, true)
+  assert.equal(h.models[1].pinned, true)
+  assert.equal(M.cleanHealth({ all_models_loaded: Array(100).fill({ model_name: "m" }) }).models.length, 24)
+})
+
+test("cleanSystemInfo parses total memory and the NPU", () => {
+  const i = M.cleanSystemInfo({ "Physical Memory": "125.07 GB", Processor: "Ryzen", devices: { amd_npu: { available: true } } })
+  assert.equal(i.ramTotalGb, 125.07)
+  assert.equal(i.hasNpu, true)
+  assert.equal(M.cleanSystemInfo({ "Physical Memory": "lots" }).ramTotalGb, 0)
+})
+
+test("push keeps the newest samples", () => {
+  assert.deepEqual(M.push([1, 2, 3], 4, 3), [2, 3, 4])
+  assert.deepEqual(M.push(null, "x", 3), [0])
+})
+
+test("compact shortens big counts", () => {
+  assert.equal(M.compact(823), "823")
+  assert.equal(M.compact(1234), "1.2K")
+  assert.equal(M.compact(250000), "250K")
+  assert.equal(M.compact(3.2e9), "3.2B")
+})

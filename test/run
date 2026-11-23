@@ -1,0 +1,11 @@
+#!/bin/bash
+#
+# Runs every Lemonitor test: Model.js (node) and the static plugin checks (python).
+
+set -uo pipefail
+
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+failed=0
+node --test "$ROOT/test/model.test.js" || failed=1
+python3 -m unittest discover -s "$ROOT/test" -p '*_test.py' || failed=1
+exit $failed

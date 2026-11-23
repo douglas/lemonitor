@@ -1,0 +1,161 @@
+// Pure helpers for Lemonitor. No QML here, so node can test them:
+// node test/model.test.js
+//
+// Every response comes from a server the user typed in, so it is untrusted:
+// keep only well-formed fields, bounded in size and count.
+
+var DEFAULT_SERVER = "http://127.0.0.1:13305"
+var MAX_TEXT = 120
+var MAX_MODELS = 24
+var MAX_GPUS = 8
+var MAX_BIG = 1e15
+
+// Turn what the user typed (or pasted from the browser, like
+// "127.0.0.1:13305/#/monitor/performance") into "scheme://host[:port]".
+// Only http and https; "" when it does not look like a server address.
+function normalizeServer(raw) {
+  var s = String(raw === undefined || raw === null ? "" : raw).trim()
+  if (s === "") return ""
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = "http://" + s
+  var m = /^(https?):\/\/([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::(\d{1,5}))?(?:[/?#].*)?$/i.exec(s)
+  if (!m) return ""
+  var host = m[2].toLowerCase()
+  if (host.length > 253 || /^[.-]|[.-]$/.test(host)) return ""
+  var port = m[3] ? Number(m[3]) : 0
+  if (m[3] && (port < 1 || port > 65535)) return ""
+  return m[1].toLowerCase() + "://" + host + (m[3] ? ":" + port : "")
+}
+
+function text(value, max) {
+  return typeof value === "string" ? value.slice(0, max || MAX_TEXT) : ""
+}
+
+function num(value, max) {
+  var n = Number(value)
+  if (typeof value !== "number" || !isFinite(n) || n < 0) return 0
+  return Math.min(n, max === undefined ? MAX_BIG : max)
+}
+
+function percent(value) {
+  return num(value, 100)
+}
+
+// GET /api/v1/system-stats
+function cleanSystemStats(raw) {
+  if (!raw || typeof raw !== "object") return null
+  var gpus = Array.isArray(raw.gpus) ? raw.gpus.slice(0, MAX_GPUS) : []
+  return {
+    cpu: percent(raw.cpu_percent),
+    gpu: percent(raw.gpu_percent),
+    npu: percent(raw.npu_percent),
+    ramGb: num(raw.memory_gb, 1e6),
+    vramGb: num(raw.vram_gb, 1e6),
+    gpus: gpus.filter(function(g) { return g && typeof g === "object" }).map(function(g) {
+      return {
+        name: text(g.name, 80),
+        load: percent(g.gpu_percent),
+        usedGb: num(g.memory_used_gb, 1e6),
+        totalGb: num(g.memory_total_gb, 1e6),
+        shared: g.memory_type === "shared"
+      }
+    })
+  }
+}
+
+// GET /api/v1/stats: the last request's numbers plus running totals.
+function cleanStats(raw) {
+  if (!raw || typeof raw !== "object") return null
+  var live = raw.live && typeof raw.live === "object" ? raw.live : {}
+  return {
+    tps: num(raw.tokens_per_second, 1e6),
+    ttft: num(raw.time_to_first_token, 1e6),
+    inputTokens: num(raw.input_tokens),
+    outputTokens: num(raw.output_tokens),
+    requests: num(raw.request_count_total),
+    inputTotal: num(raw.input_tokens_total),
+    outputTotal: num(raw.output_tokens_total),
+    promptTotal: num(raw.prompt_tokens_total),
+    cacheTotal: num(raw.cache_tokens_total),
+    active: Math.floor(num(live.active_requests, 1e6)),
+    liveTps: num(live.estimated_tokens_per_second, 1e6)
+  }
+}
+
+// GET /api/v1/health: server version and the loaded models.
+function cleanHealth(raw) {
+  if (!raw || typeof raw !== "object") return null
+  var list = Array.isArray(raw.all_models_loaded) ? raw.all_models_loaded.slice(0, MAX_MODELS) : []
+  return {
+    ok: raw.status === "ok",
+    version: text(raw.version, 40),
+    models: list.filter(function(m) { return m && text(m.model_name) !== "" }).map(function(m) {
+      return {
+        name: text(m.model_name),
+        type: text(m.type, 24),
+        device: text(m.device, 24),
+        recipe: text(m.recipe, 24),
+        ready: m.status === "ready" || (m.status === undefined && m.loaded === true),
+        busy: m.is_busy === true || m.is_streaming === true,
+        pinned: m.pinned === true,
+        context: Math.floor(num(m.max_context_window, 1e9))
+      }
+    })
+  }
+}
+
+// GET /api/v1/system-info, read once per server: what the machine is.
+function cleanSystemInfo(raw) {
+  if (!raw || typeof raw !== "object") return null
+  var mem = /^([\d.]+)\s*GB$/i.exec(text(raw["Physical Memory"], 40))
+  var devices = raw.devices && typeof raw.devices === "object" ? raw.devices : {}
+  var npu = devices.amd_npu && typeof devices.amd_npu === "object" ? devices.amd_npu : {}
+  return {
+    processor: text(raw.Processor),
+    os: text(raw["OS Version"]),
+    ramTotalGb: mem ? num(Number(mem[1]), 1e6) : 0,
+    hasNpu: npu.available === true
+  }
+}
+
+// Append a sample and keep the newest `cap`.
+function push(list, value, cap) {
+  var out = (Array.isArray(list) ? list : []).concat([Number(value) || 0])
+  return out.length > cap ? out.slice(out.length - cap) : out
+}
+
+// What the bar shows: live speed while generating, else the last request's.
+function barSpeed(stats) {
+  if (!stats) return 0
+  return stats.active > 0 && stats.liveTps > 0 ? stats.liveTps : stats.tps
+}
+
+// 1234 -> "1.2K", for token totals. formatNumber follows the shell language.
+function compact(value, formatNumber) {
+  var fmt = formatNumber || function(v, d) { return v.toFixed(d) }
+  var n = Number(value) || 0
+  var units = [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]]
+  for (var i = 0; i < units.length; i++) {
+    if (n >= units[i][0]) return fmt(n / units[i][0], n / units[i][0] >= 100 ? 0 : 1) + units[i][1]
+  }
+  return fmt(Math.round(n), 0)
+}
+
+// Same as Omastats: snap graph bars to the window's device pixels.
+function deviceScale(window) {
+  var ratio = window ? Number(window.devicePixelRatio) : 0
+  return ratio > 0 ? ratio : 1
+}
+
+if (typeof module !== "undefined") {
+  module.exports = {
+    DEFAULT_SERVER: DEFAULT_SERVER,
+    normalizeServer: normalizeServer,
+    cleanSystemStats: cleanSystemStats,
+    cleanStats: cleanStats,
+    cleanHealth: cleanHealth,
+    cleanSystemInfo: cleanSystemInfo,
+    push: push,
+    barSpeed: barSpeed,
+    compact: compact
+  }
+}

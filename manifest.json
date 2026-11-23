@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.douglas.lemonitor",
+  "name": "Lemonitor",
+  "version": "0.1.0",
+  "author": "Douglas Soares de Andrade",
+  "license": "MIT",
+  "description": "Lemonade AI server monitor for the bar: generation speed, time to first token, GPU, CPU, NPU and memory load, loaded models and token totals, polled from a server you pick.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Lemonitor",
+    "description": "Live tokens per second in the bar and a panel like Lemonade's Monitor > Performance page. Add it once per server you want to watch.",
+    "category": "System",
+    "aliases": ["lemonade", "llm", "ai", "inference", "tokens", "monitor"],
+    "allowMultiple": true,
+    "defaultSection": "right",
+    "defaults": {
+      "serverUrl": "http://127.0.0.1:13305",
+      "refreshSeconds": "2"
+    },
+    "schema": [
+      {
+        "key": "serverUrl",
+        "type": "string",
+        "label": "Lemonade server",
+        "description": "Address of the Lemonade server to watch, like http://127.0.0.1:13305. Only scheme, host and port are kept.",
+        "defaultValue": "http://127.0.0.1:13305"
+      },
+      {
+        "key": "refreshSeconds",
+        "type": "enum",
+        "label": "Refresh every (seconds)",
+        "description": "How often to poll the server while the widget is in the bar.",
+        "options": ["1", "2", "5", "10", "30"],
+        "defaultValue": "2"
+      }
+    ]
+  }
+}

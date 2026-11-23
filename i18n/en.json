@@ -1,0 +1,61 @@
+{
+  "bar.speed": "%1 tok/s",
+  "tooltip.offline": "Lemonade at %1 is not answering",
+  "tooltip.idle": "Lemonade at %1 is idle",
+  "tooltip.generating": {
+    "one": "Lemonade at %1 is serving %2 request",
+    "other": "Lemonade at %1 is serving %2 requests"
+  },
+  "hero.noServer": "No Lemonade server set",
+  "hero.offline": "Not reachable",
+  "hero.lost": "Connection lost, retrying",
+  "hero.online": {
+    "one": "Online · %1 model loaded",
+    "other": "Online · %1 models loaded"
+  },
+  "hero.onlineVersion": {
+    "one": "Lemonade %1 · %2 model loaded",
+    "other": "Lemonade %1 · %2 models loaded"
+  },
+  "hero.edit": "Change server (e)",
+  "hero.openWeb": "Open the web monitor (o)",
+  "server.invalid": "That does not look like a server address. Try host:port or http://host:port.",
+  "server.hint": "Press Enter to save. The address can be copied straight from the browser.",
+  "inference.title": "Inference",
+  "inference.idle": "Idle",
+  "inference.active": {
+    "one": "%1 request running",
+    "other": "%1 requests running"
+  },
+  "inference.liveSpeed": "Live speed",
+  "inference.lastSpeed": "Last speed",
+  "inference.ttft": "First token",
+  "inference.requests": "Requests",
+  "inference.lastRequest": "Last request in / out",
+  "inference.inOut": "%1 / %2",
+  "unit.tps": "tok/s",
+  "unit.seconds": "s",
+  "unit.tokens": "tokens",
+  "hardware.title": "Hardware",
+  "hardware.gpu": "GPU",
+  "hardware.cpu": "CPU",
+  "hardware.npu": "NPU",
+  "hardware.ram": "Memory",
+  "hardware.vram": "VRAM",
+  "hardware.gpuMemoryShared": "GPU memory (shared)",
+  "hardware.ofTotal": "%1 / %2",
+  "models.title": "Loaded models",
+  "models.none": "No models loaded",
+  "models.busy": "busy",
+  "models.loading": "loading",
+  "models.pinned": "pinned",
+  "models.ready": "ready",
+  "tokens.title": "Tokens",
+  "tokens.sinceStart": "since the server started",
+  "tokens.input": "Input",
+  "tokens.output": "Output",
+  "tokens.prompt": "Prompt",
+  "tokens.cached": "Cached",
+  "offline.help": "Is lemonade running there? Check the address with e, or middle-click the bar icon to retry.",
+  "panel.keys": "r refresh · e server · o web monitor · right-click opens the web monitor"
+}
