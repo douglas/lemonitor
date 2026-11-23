@@ -88,7 +88,7 @@ function cleanHealth(raw) {
   return {
     ok: raw.status === "ok",
     version: text(raw.version, 40),
-    models: list.filter(function(m) { return m && text(m.model_name) !== "" }).map(function(m) {
+    models: list.filter(function(m) { return m && isModelId(m.model_name) }).map(function(m) {
       return {
         name: text(m.model_name),
         type: text(m.type, 24),
@@ -119,11 +119,17 @@ function cleanSystemInfo(raw) {
 
 var MAX_CATALOG = 500
 
+// Model names are sent back to the server in load/unload requests, so only
+// names shaped like Lemonade's ids are kept: no spaces, quotes or markup.
+function isModelId(value) {
+  return typeof value === "string" && value.length <= MAX_TEXT && /^[\w.:\/@+-]+$/.test(value)
+}
+
 // GET /api/v1/models: the downloaded models that can be loaded.
 function cleanModelList(raw) {
   var list = raw && Array.isArray(raw.data) ? raw.data.slice(0, MAX_CATALOG) : []
   return list.filter(function(m) {
-    return m && m.downloaded !== false && text(m.id) !== "" && /^[\w.:\/@+-]+$/.test(text(m.id))
+    return m && m.downloaded !== false && isModelId(m.id)
   }).map(function(m) {
     var labels = Array.isArray(m.labels) ? m.labels : []
     return {
@@ -154,12 +160,16 @@ function loadOptions(catalog, loaded, formatNumber) {
 }
 
 // Lemonade errors come as {"error": "text"} or {"error": {"message": "text"}}.
-function errorMessage(raw, status) {
+// "" when there is none; the panel then says so in the shell's language.
+function errorMessage(raw) {
   var e = raw && raw.error
   var msg = typeof e === "string" ? e : (e && typeof e.message === "string" ? e.message : "")
-  msg = msg.replace(/\s+/g, " ").trim().slice(0, 200)
-  return msg !== "" ? msg : (status ? "HTTP " + status : "no answer")
+  return msg.replace(/\s+/g, " ").trim().slice(0, 200)
 }
+
+// A load/unload request still running after this long is given up on: a
+// large model can take minutes to load, but not a quarter of an hour.
+var MODEL_OP_TIMEOUT_MS = 15 * 60 * 1000
 
 // Append a sample and keep the newest `cap`.
 function push(list, value, cap) {
@@ -223,6 +233,8 @@ if (typeof module !== "undefined") {
     cleanModelList: cleanModelList,
     loadOptions: loadOptions,
     errorMessage: errorMessage,
+    isModelId: isModelId,
+    MODEL_OP_TIMEOUT_MS: MODEL_OP_TIMEOUT_MS,
     push: push,
     barSpeed: barSpeed,
     load: load,

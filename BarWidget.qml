@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import qs.Ui
@@ -6,15 +8,20 @@ import qs.Commons as Commons
 import "Model.js" as Model
 import "ui" as UI
 
-// Lemonitor: a bar readout and panel for one Lemonade server, like the
+// Lemonitor: a bar lemon and panel for one Lemonade server, like the
 // server's own Monitor > Performance page. It polls three read-only JSON
-// endpoints (/api/v1/stats, /api/v1/system-stats, /api/v1/health) and reads
-// /api/v1/system-info once per server. The server address is a per-widget
-// setting, so add the widget twice to watch two servers.
+// endpoints (/api/v1/stats, /api/v1/system-stats, /api/v1/health), reads
+// /api/v1/system-info once per server and /api/v1/models when the panel
+// opens. The only writes are /api/v1/load and /api/v1/unload, sent when the
+// user picks a model or presses its unload button. The server address is a
+// per-widget setting, so add the widget twice to watch two servers.
+// With backgroundPolling off it polls only while the panel is open.
 Panel {
   id: root
   moduleName: "io.github.douglas.lemonitor"
-  ipcTarget: "io.github.douglas.lemonitor"
+  // No IPC target of its own: several copies would share one name. Open and
+  // close it like any widget: omarchy-shell shell summon|hide <id>.
+  ipcTarget: ""
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -22,6 +29,9 @@ Panel {
   readonly property int historyCap: 300
   readonly property string server: Model.normalizeServer(setting("serverUrl", Model.DEFAULT_SERVER))
   readonly property real refreshSeconds: Math.max(0.5, Math.min(60, Number(setting("refreshSeconds", 2)) || 2))
+  readonly property bool backgroundPolling: setting("backgroundPolling", true) !== false
+  // Polling is off while the panel is closed: the bar shows a plain lemon.
+  readonly property bool paused: !backgroundPolling && !opened
   readonly property color foreground: Commons.Color.popups.text
   // strings.tn() reads every catalog layer and throws until all have loaded.
   readonly property bool i18nReady: !!(strings.englishStrings && strings.baseStrings && strings.languageStrings)
@@ -35,21 +45,22 @@ Panel {
   property bool everConnected: false
   property var tpsHistory: []
   property var gpuHistory: []
-  property var cpuHistory: []
   property var pending: ({})
   property bool editing: false
   // Downloaded models, read when the panel opens and after a load or unload.
   property var catalog: []
-  // Model name -> "loading" or "unloading" while a request runs.
+  // Model name -> { op: "loading" | "unloading", started, xhr } while a request runs.
   property var modelOps: ({})
-  property string modelError: ""
+  // The last failed request, { op, name, message }; worded in a binding so
+  // it follows a language switch.
+  property var modelFailure: null
 
   readonly property real speed: Model.barSpeed(stats)
   readonly property bool generating: online && !!stats && stats.active > 0
   readonly property var models: health ? health.models : []
   readonly property real load: online ? Model.load(sys) : 0
   readonly property bool lightTheme: Commons.Color.bar.background.hslLightness > 0.5
-  readonly property string loadHex: online ? Model.loadColor(Model.loadGrade(load, generating), lightTheme) : ""
+  readonly property string loadHex: online && !paused ? Model.loadColor(Model.loadGrade(load, generating), lightTheme) : ""
   readonly property color barColor: loadHex !== "" ? loadHex : (bar ? bar.barForeground : Commons.Color.foreground)
   readonly property color heroColor: loadHex !== "" ? loadHex : foreground
 
@@ -61,17 +72,17 @@ Panel {
   // GET server + path; onData(parsed or null). Bounded by size and by
   // `refreshSeconds * 3`, and dropped if the server changed meanwhile.
   function fetchJson(path, onData) {
-    var target = root.server
+    let target = root.server
     if (target === "") return
-    var old = pending[path]
+    let old = pending[path]
     if (old) {
       if (Date.now() - old.started < Math.max(5000, refreshSeconds * 3000)) return
       old.xhr.abort()
     }
-    var xhr = new XMLHttpRequest()
-    var entry = { xhr: xhr, started: Date.now() }
-    var done = false
-    var finish = function(data) {
+    let xhr = new XMLHttpRequest()
+    let entry = { xhr: xhr, started: Date.now() }
+    let done = false
+    let finish = function(data) {
       if (done) return
       done = true
       if (pending[path] === entry) delete pending[path]
@@ -84,7 +95,7 @@ Panel {
         return
       }
       if (xhr.readyState !== XMLHttpRequest.DONE) return
-      var data = null
+      let data = null
       if (xhr.status === 200 && xhr.responseText.length <= root.maxBytes) {
         try { data = JSON.parse(xhr.responseText) } catch (e) {}
       }
@@ -97,7 +108,7 @@ Panel {
 
   function poll() {
     fetchJson("/api/v1/health", function(data) {
-      var next = Model.cleanHealth(data)
+      let next = Model.cleanHealth(data)
       if (next) root.health = next
       root.online = next !== null
       if (next) {
@@ -106,17 +117,16 @@ Panel {
       }
     })
     fetchJson("/api/v1/stats", function(data) {
-      var next = Model.cleanStats(data)
+      let next = Model.cleanStats(data)
       if (!next) return
       root.stats = next
       root.tpsHistory = Model.push(root.tpsHistory, next.active > 0 ? next.liveTps : 0, root.historyCap)
     })
     fetchJson("/api/v1/system-stats", function(data) {
-      var next = Model.cleanSystemStats(data)
+      let next = Model.cleanSystemStats(data)
       if (!next) return
       root.sys = next
       root.gpuHistory = Model.push(root.gpuHistory, next.gpu, root.historyCap)
-      root.cpuHistory = Model.push(root.cpuHistory, next.cpu, root.historyCap)
     })
   }
 
@@ -128,33 +138,38 @@ Panel {
     })
   }
 
-  function setOp(name, op) {
-    var next = {}
-    for (var k in modelOps) if (k !== name) next[k] = modelOps[k]
-    if (op) next[name] = op
+  function setOp(name, entry) {
+    let next = {}
+    for (let k in modelOps) if (k !== name) next[k] = modelOps[k]
+    if (entry) next[name] = entry
     modelOps = next
   }
 
+  function opFor(name) {
+    let entry = modelOps[name]
+    return entry ? entry.op : ""
+  }
+
   // POST {"model_name": name} to /api/v1/load or /api/v1/unload. Loading a
-  // big model takes minutes, so there is no timeout; the answer is bounded.
+  // big model takes minutes, so the request gets MODEL_OP_TIMEOUT_MS (see
+  // expireModelOps) rather than the polling timeout; the answer is bounded.
   function modelRequest(op, name) {
-    var target = root.server
-    if (target === "" || modelOps[name]) return
-    modelError = ""
-    setOp(name, op)
-    var xhr = new XMLHttpRequest()
+    let target = root.server
+    if (target === "" || modelOps[name] || !Model.isModelId(name)) return
+    modelFailure = null
+    let xhr = new XMLHttpRequest()
+    setOp(name, { op: op, started: Date.now(), xhr: xhr })
     xhr.onreadystatechange = function() {
       if (xhr.readyState === XMLHttpRequest.LOADING && xhr.responseText.length > 65536) { xhr.abort(); return }
       if (xhr.readyState !== XMLHttpRequest.DONE) return
       if (target !== root.server) return
-      root.setOp(name, "")
+      root.setOp(name, null)
       if (xhr.status < 200 || xhr.status >= 300) {
-        var data = null
+        let data = null
         if (xhr.responseText.length <= 65536) {
           try { data = JSON.parse(xhr.responseText) } catch (e) {}
         }
-        var template = op === "loading" ? strings.t("models.loadFailed") : strings.t("models.unloadFailed")
-        root.modelError = template.arg(name).arg(Model.errorMessage(data, xhr.status))
+        root.modelFailure = { op: op, name: name, message: Model.errorMessage(data), status: xhr.status }
       }
       root.poll()
       root.fetchCatalog()
@@ -164,87 +179,108 @@ Panel {
     xhr.send(JSON.stringify({ model_name: name }))
   }
 
+  // Give up on a load or unload that has run too long; abort() reports it
+  // as failed through the request's own handler.
+  function expireModelOps() {
+    for (let name in modelOps) {
+      if (Date.now() - modelOps[name].started > Model.MODEL_OP_TIMEOUT_MS) modelOps[name].xhr.abort()
+    }
+  }
+
+  readonly property string modelFailureText: {
+    let f = modelFailure
+    if (!f) return ""
+    let reason = f.message !== "" ? f.message
+      : f.status > 0 ? strings.t("models.httpError").arg(f.status)
+      : strings.t("models.noAnswer")
+    let template = f.op === "loading" ? strings.t("models.loadFailed") : strings.t("models.unloadFailed")
+    return template.arg(f.name).arg(reason)
+  }
+
   function loadModel(name) { modelRequest("loading", name) }
   function unloadModel(name) { modelRequest("unloading", name) }
 
   // Models being loaded that the server does not list yet.
   readonly property var loadingRows: {
-    var out = []
-    for (var name in modelOps) {
-      if (modelOps[name] !== "loading") continue
-      var listed = models.some(function(m) { return m.name === name })
+    let out = []
+    for (let name in modelOps) {
+      if (modelOps[name].op !== "loading") continue
+      let listed = models.some(function(m) { return m.name === name })
       if (!listed) out.push(name)
     }
     return out
   }
 
   function resetData() {
-    for (var p in pending) pending[p].xhr.abort()
+    for (let p in pending) pending[p].xhr.abort()
     pending = ({})
     stats = null
     sys = null
     health = null
     info = null
     catalog = []
+    for (let name in modelOps) modelOps[name].xhr.abort()
     modelOps = ({})
-    modelError = ""
+    modelFailure = null
     online = false
     everConnected = false
     tpsHistory = []
     gpuHistory = []
-    cpuHistory = []
   }
 
   onServerChanged: {
     resetData()
-    poll()
+    if (!paused) poll()
   }
 
   Timer {
     interval: Math.round(root.refreshSeconds * 1000)
-    running: root.server !== ""
+    running: root.server !== "" && !root.paused
     repeat: true
     triggeredOnStart: true
-    onTriggered: root.poll()
+    onTriggered: {
+      root.poll()
+      root.expireModelOps()
+    }
   }
 
   // ------------------------------------------------------------ settings
 
   // Save one setting on this copy of the widget in shell.json.
   function persist(key, value) {
-    var next = {}
-    for (var k in settings) next[k] = settings[k]
+    let next = {}
+    for (let k in settings) next[k] = settings[k]
     next[key] = value
     settings = next
     if (!bar || !bar.shell) return
-    var registry = bar.shell.pluginRegistry
-    var where = locateSelf()
+    let registry = bar.shell.pluginRegistry
+    let where = locateSelf()
     if (registry && where && typeof registry.setBarWidget === "function") {
-      var error = registry.setBarWidget(moduleName, key, value, where)
+      let error = registry.setBarWidget(moduleName, key, value, where)
       if (!error) return
       console.warn("lemonitor: per-widget setting failed, falling back:", error)
     }
     if (typeof bar.shell.updateEntryInline === "function") {
-      var entry = { id: moduleName }
-      for (var e in next) if (e !== "id") entry[e] = next[e]
+      let entry = { id: moduleName }
+      for (let e in next) if (e !== "id") entry[e] = next[e]
       bar.shell.updateEntryInline(moduleName, entry)
     }
   }
 
   function locateSelf() {
     if (!bar || typeof bar.layoutEntries !== "function" || !Array.isArray(bar.moduleSlots)) return null
-    for (var i = 0; i < bar.moduleSlots.length; i++) {
-      var slot = bar.moduleSlots[i]
+    for (let i = 0; i < bar.moduleSlots.length; i++) {
+      let slot = bar.moduleSlots[i]
       if (!slot || slot.activeItem !== root) continue
-      var region = String(slot.region || "")
-      var index = bar.layoutEntries(region).indexOf(slot.entry)
+      let region = String(slot.region || "")
+      let index = bar.layoutEntries(region).indexOf(slot.entry)
       return index === -1 ? null : { section: region, index: index }
     }
     return null
   }
 
   function saveServer(typed) {
-    var value = Model.normalizeServer(typed)
+    let value = Model.normalizeServer(typed)
     if (value === "") return false
     editing = false
     if (value !== server) persist("serverUrl", value)
@@ -258,7 +294,7 @@ Panel {
   }
 
   function openWebMonitor() {
-    Quickshell.execDetached(["xdg-open", server + "/#/monitor/performance"])
+    Quickshell.execDetached(["omarchy-launch-browser", server + "/#/monitor/performance"])
     close()
   }
 
@@ -279,8 +315,9 @@ Panel {
     // A lemon (fa-lemon) that ripens from the bar colour to red with load.
     text: ""
     foreground: root.barColor
-    dimmed: !root.online
-    tooltipText: !root.online ? strings.t("tooltip.offline").arg(root.server)
+    dimmed: !root.online && !root.paused
+    tooltipText: root.paused ? strings.t("tooltip.paused").arg(root.server)
+      : !root.online ? strings.t("tooltip.offline").arg(root.server)
       : root.generating && root.i18nReady ? strings.tn("tooltip.generating", root.stats.active).arg(root.server)
         .arg(Commons.I18n.formatNumber(root.stats.active)).arg(root.fmt(root.load, 0))
       : strings.t("tooltip.idle").arg(root.server).arg(root.fmt(root.load, 0))
@@ -540,6 +577,7 @@ Panel {
           Repeater {
             model: root.sys ? root.sys.gpus : []
             UI.StatRow {
+              id: gpuRow
               required property var modelData
               width: parent.width
               label: modelData.shared ? strings.t("hardware.gpuMemoryShared") : strings.t("hardware.vram")
@@ -552,7 +590,7 @@ Panel {
               fontFamily: root.fontFamily
               trailing: Component {
                 UI.MiniRing {
-                  value: modelData.totalGb > 0 ? modelData.usedGb / modelData.totalGb : 0
+                  value: gpuRow.modelData.totalGb > 0 ? gpuRow.modelData.usedGb / gpuRow.modelData.totalGb : 0
                   foreground: root.foreground
                 }
               }
@@ -588,7 +626,7 @@ Panel {
             UI.StatRow {
               id: modelRow
               required property var modelData
-              readonly property string op: root.modelOps[modelData.name] || ""
+              readonly property string op: root.opFor(modelData.name)
               width: parent.width
               label: modelData.name
               detail: [modelData.type, modelData.device].filter(function(s) { return s !== "" && s !== "none" }).join(" · ")
@@ -648,10 +686,10 @@ Panel {
           }
 
           Text {
-            visible: root.modelError !== ""
+            visible: root.modelFailureText !== ""
             textFormat: Text.PlainText
             width: parent.width
-            text: root.modelError
+            text: root.modelFailureText
             color: Commons.Color.urgent
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption

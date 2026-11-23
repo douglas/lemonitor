@@ -46,16 +46,17 @@ test("cleanSystemStats clamps percents and bounds the gpu list", () => {
   assert.equal(s.gpus[0].shared, true)
 })
 
-test("cleanHealth keeps named models and passes markup through as plain data", () => {
-  const h = M.cleanHealth({ status: "ok", version: "2026.47.1", all_models_loaded: [
-    { model_name: "<img src=https://example.invalid/t>", type: "llm", device: "gpu", status: "ready", is_streaming: true },
+test("cleanHealth keeps id-shaped models and passes other markup through as plain data", () => {
+  const h = M.cleanHealth({ status: "ok", version: "<i>2026</i>", all_models_loaded: [
+    { model_name: "llm-1", type: "<img src=https://example.invalid/t>", device: "gpu", status: "ready", is_streaming: true },
     { model_name: "", type: "llm" },
     { model_name: "qwen", pinned: true, loaded: true },
     "junk"
   ] })
   assert.equal(h.ok, true)
+  assert.equal(h.version, "<i>2026</i>")
   assert.equal(h.models.length, 2)
-  assert.equal(h.models[0].name, "<img src=https://example.invalid/t>")
+  assert.equal(h.models[0].type, "<img src=https://example")
   assert.equal(h.models[0].busy, true)
   assert.equal(h.models[1].ready, true)
   assert.equal(h.models[1].pinned, true)
@@ -106,12 +107,20 @@ test("loadOptions hides loaded models and describes the rest", () => {
   assert.equal(opts[1].description, "21 GB · chat, vision")
 })
 
-test("errorMessage reads both Lemonade error shapes", () => {
+test("errorMessage reads both Lemonade error shapes and never invents English", () => {
   assert.equal(M.errorMessage({ error: "Model not loaded: x" }), "Model not loaded: x")
   assert.equal(M.errorMessage({ error: { message: "nope\n  really" } }), "nope really")
-  assert.equal(M.errorMessage(null, 500), "HTTP 500")
-  assert.equal(M.errorMessage(null, 0), "no answer")
+  assert.equal(M.errorMessage(null), "")
+  assert.equal(M.errorMessage({ error: 42 }), "")
   assert.equal(M.errorMessage({ error: "x".repeat(999) }).length, 200)
+})
+
+test("model names must look like ids before they are listed or sent back", () => {
+  assert.ok(M.isModelId("Qwen3.6-35B-A3B-GGUF"))
+  assert.ok(M.isModelId("halogen.halogen-qwen3.8-flash-next"))
+  for (const bad of ["", "a b", "<img src=x>", "x\"y", "a".repeat(121), 7, null]) assert.ok(!M.isModelId(bad), String(bad))
+  const h = M.cleanHealth({ all_models_loaded: [{ model_name: "<b>x</b>" }, { model_name: "ok-1" }] })
+  assert.deepEqual(h.models.map(m => m.name), ["ok-1"])
 })
 
 test("push keeps the newest samples", () => {

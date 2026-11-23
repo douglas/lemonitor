@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-QML = (ROOT / "Panel.qml").read_text()
-ALL_QML = {p.name: p.read_text() for p in [ROOT / "Panel.qml", *sorted((ROOT / "ui").glob("*.qml"))]}
+QML = (ROOT / "BarWidget.qml").read_text()
+ALL_QML = {p.name: p.read_text() for p in [ROOT / "BarWidget.qml", *sorted((ROOT / "ui").glob("*.qml"))]}
 EN = json.loads((ROOT / "i18n/en.json").read_text())
 KEYS = set(re.findall(r'strings\.tn?\("([^"]+)"', QML))
 
@@ -46,7 +46,7 @@ class PlainTextTest(unittest.TestCase):
     def test_shared_sinks_are_plain_text(self):
         # tooltipText goes to Omarchy's PanelToolTip; PanelHero shows title and meta.
         ui = Path.home() / ".local/share/omarchy/shell/Ui"
-        for sink in ["PanelToolTip.qml", "PanelHero.qml", "WidgetButton.qml"]:
+        for sink in ["PanelToolTip.qml", "PanelHero.qml", "WidgetButton.qml", "SearchableDropdown.qml"]:
             if (ui / sink).exists():
                 self.assertIn("Text.PlainText", (ui / sink).read_text(), sink)
 
@@ -90,7 +90,7 @@ class NetworkTest(unittest.TestCase):
         self.assertEqual(len(opens), 2)
         self.assertIn('"GET", target + path', opens)
         self.assertTrue(all("target +" in o for o in opens), opens)
-        self.assertEqual(QML.count("var target = root.server"), 2)
+        self.assertEqual(QML.count("let target = root.server"), 2)
         self.assertIn("Model.normalizeServer(setting(", QML)
 
     def test_polling_only_reads(self):
@@ -109,6 +109,23 @@ class NetworkTest(unittest.TestCase):
     def test_responses_are_bounded(self):
         self.assertIn("responseText.length > root.maxBytes", QML)
         self.assertIn("old.xhr.abort()", QML)
+
+    def test_background_polling_can_be_turned_off(self):
+        self.assertIn('setting("backgroundPolling", true)', QML)
+        self.assertIn('running: root.server !== "" && !root.paused', QML)
+
+    def test_model_requests_time_out(self):
+        self.assertIn("Model.MODEL_OP_TIMEOUT_MS", QML)
+        self.assertIn("root.expireModelOps()", QML)
+
+    def test_no_ipc_target_shared_by_several_copies(self):
+        manifest = json.loads((ROOT / "manifest.json").read_text())
+        if manifest["barWidget"].get("allowMultiple"):
+            self.assertIn('ipcTarget: ""', QML)
+
+    def test_no_symlinks_in_the_plugin_folder(self):
+        links = [p for p in ROOT.rglob("*") if p.is_symlink() and ".git" not in p.parts]
+        self.assertEqual(links, [])
 
     def test_commands_take_values_as_arguments(self):
         for match in re.finditer(r"execDetached\((.+)\)", QML):
