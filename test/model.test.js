@@ -123,6 +123,35 @@ test("model names must look like ids before they are listed or sent back", () =>
   assert.deepEqual(h.models.map(m => m.name), ["ok-1"])
 })
 
+test("modelOpCommand builds a non-redirecting curl POST for load and unload", () => {
+  const load = M.modelOpCommand("http://127.0.0.1:13305/extra", "loading", "qwen-3")
+  assert.equal(load[0], "curl")
+  assert.equal(load[1], "-q")
+  assert.ok(!load.includes("-L") && !load.includes("--location") && !load.includes("--location-trusted"))
+  assert.equal(load[load.indexOf("--max-redirs") + 1], "0")
+  assert.equal(load[load.indexOf("--proto") + 1], "=http,https")
+  assert.equal(load[load.indexOf("--data-raw") + 1], '{"model_name":"qwen-3"}')
+  assert.equal(load[load.length - 2], "--")
+  assert.equal(load[load.length - 1], "http://127.0.0.1:13305/api/v1/load")
+
+  const unload = M.modelOpCommand("http://[::1]:13305", "unloading", "qwen-3")
+  assert.ok(unload.includes("-g"))
+  assert.equal(unload[unload.length - 1], "http://[::1]:13305/api/v1/unload")
+
+  assert.equal(M.modelOpCommand("file:///etc/passwd", "loading", "qwen-3"), null)
+  assert.equal(M.modelOpCommand("http://127.0.0.1:13305", "delete", "qwen-3"), null)
+  assert.equal(M.modelOpCommand("http://127.0.0.1:13305", "loading", "bad id"), null)
+})
+
+test("parseCurlResponse extracts status, parses 4xx/5xx JSON and ignores redirect bodies", () => {
+  assert.deepEqual(M.parseCurlResponse('{"status":"ok"}\n200', 0), { status: 200, data: null })
+  assert.deepEqual(M.parseCurlResponse('{"error":"redirected"}\n307', 0), { status: 307, data: null })
+  assert.deepEqual(M.parseCurlResponse('{"error":"not found"}\n404', 0), { status: 404, data: { error: "not found" } })
+  assert.deepEqual(M.parseCurlResponse("not json\n500", 0), { status: 500, data: null })
+  assert.deepEqual(M.parseCurlResponse("anything\n200", 28), { status: 0, data: null })
+  assert.deepEqual(M.parseCurlResponse("no-status", 0), { status: 0, data: null })
+})
+
 test("push keeps the newest samples", () => {
   assert.deepEqual(M.push([1, 2, 3], 4, 3), [2, 3, 4])
   assert.deepEqual(M.push(null, "x", 3), [0])

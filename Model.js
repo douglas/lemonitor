@@ -170,6 +170,47 @@ function errorMessage(raw) {
 // A load/unload request still running after this long is given up on: a
 // large model can take minutes to load, but not a quarter of an hour.
 var MODEL_OP_TIMEOUT_MS = 15 * 60 * 1000
+var MODEL_OP_MAX_BYTES = 65536
+
+// Build the curl argv for POST /api/v1/load or /api/v1/unload. Uses curl
+// instead of QML XMLHttpRequest so redirects are never followed to another
+// server; -q ignores any user .curlrc that might enable --location.
+function modelOpCommand(server, op, name) {
+  var target = normalizeServer(server)
+  if (target === "" || (op !== "loading" && op !== "unloading") || !isModelId(name)) return null
+  var path = op === "loading" ? "/api/v1/load" : "/api/v1/unload"
+  return [
+    "curl", "-q", "-sS", "-g",
+    "--proto", "=http,https",
+    "--max-redirs", "0",
+    "--max-filesize", String(MODEL_OP_MAX_BYTES),
+    "--connect-timeout", "10",
+    "--max-time", String(Math.ceil(MODEL_OP_TIMEOUT_MS / 1000)),
+    "-X", "POST",
+    "-H", "Content-Type: application/json",
+    "--data-raw", JSON.stringify({ model_name: name }),
+    "-w", "\n%{http_code}",
+    "--",
+    target + path
+  ]
+}
+
+// Parse curl stdout produced with -w "\n%{http_code}". Only 4xx/5xx bodies
+// are parsed for an error message; 3xx redirects are reported by status alone.
+function parseCurlResponse(stdout, exitCode) {
+  if (exitCode !== 0) return { status: 0, data: null }
+  var raw = typeof stdout === "string" ? stdout : ""
+  var m = /\n(\d{3})$/.exec(raw)
+  if (!m) return { status: 0, data: null }
+  var status = Number(m[1])
+  if (status < 100 || status > 599) return { status: 0, data: null }
+  var body = raw.slice(0, m.index)
+  var data = null
+  if (status >= 400 && body.length <= MODEL_OP_MAX_BYTES) {
+    try { data = JSON.parse(body) } catch (e) {}
+  }
+  return { status: status, data: data }
+}
 
 // Append a sample and keep the newest `cap`.
 function push(list, value, cap) {
@@ -235,6 +276,9 @@ if (typeof module !== "undefined") {
     errorMessage: errorMessage,
     isModelId: isModelId,
     MODEL_OP_TIMEOUT_MS: MODEL_OP_TIMEOUT_MS,
+    MODEL_OP_MAX_BYTES: MODEL_OP_MAX_BYTES,
+    modelOpCommand: modelOpCommand,
+    parseCurlResponse: parseCurlResponse,
     push: push,
     barSpeed: barSpeed,
     load: load,

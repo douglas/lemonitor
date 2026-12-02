@@ -3,10 +3,15 @@
 Run: python3 -m unittest discover -s test -p '*_test.py'
 Rules: $OMARCHY_PATH/default/agents/skills/omarchy/plugins.md
 """
+import http.server
 import json
+import os
 import re
 import shutil
+import socketserver
 import subprocess
+import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -87,9 +92,8 @@ class MotionAndLayoutTest(unittest.TestCase):
 class NetworkTest(unittest.TestCase):
     def test_requests_only_go_to_the_normalized_server(self):
         opens = re.findall(r"xhr\.open\((.+)\)", QML)
-        self.assertEqual(len(opens), 2)
-        self.assertIn('"GET", target + path', opens)
-        self.assertTrue(all("target +" in o for o in opens), opens)
+        self.assertEqual(opens, ['"GET", target + path'])
+        self.assertIn("Model.modelOpCommand(target, op, name)", QML)
         self.assertEqual(QML.count("let target = root.server"), 2)
         self.assertIn("Model.normalizeServer(setting(", QML)
 
@@ -99,12 +103,91 @@ class NetworkTest(unittest.TestCase):
                                  "/api/v1/system-info", "/api/v1/models"})
 
     def test_the_only_writes_are_load_and_unload_on_a_click(self):
-        post = re.search(r'xhr\.open\("POST", (.+)\)', QML).group(1)
-        self.assertEqual(set(re.findall(r'"(/api/[^"]+)"', post)), {"/api/v1/load", "/api/v1/unload"})
-        self.assertIn("xhr.send(JSON.stringify({ model_name: name }))", QML)
+        model_js = (ROOT / "Model.js").read_text()
+        self.assertEqual(set(re.findall(r'"(/api/[^"]+)"', model_js)), {"/api/v1/load", "/api/v1/unload"})
+        self.assertIn("JSON.stringify({ model_name: name })", model_js)
         # Only buttons and the picker start them, never the poll timer.
         callers = re.findall(r"root\.(?:un)?loadModel\(", QML)
         self.assertEqual(len(callers), 2)
+
+    @unittest.skipUnless(shutil.which("curl") and shutil.which("node"), "needs curl and node")
+    def test_model_actions_never_follow_redirects(self):
+        """A 307/308 from the configured server must never forward POST to another server."""
+        other_hits = []
+        received = []
+
+        class OtherServer(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                other_hits.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        other = socketserver.TCPServer(("127.0.0.1", 0), OtherServer)
+        other_port = other.server_address[1]
+
+        class ConfiguredServer(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length).decode()
+                received.append((self.path, body))
+                if "redirect307" in body:
+                    self.send_response(307)
+                    self.send_header("Location", f"http://127.0.0.1:{other_port}{self.path}")
+                    self.end_headers()
+                elif "redirect308" in body:
+                    self.send_response(308)
+                    self.send_header("Location", f"http://127.0.0.1:{other_port}{self.path}")
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"status":"ok"}')
+
+            def log_message(self, *args):
+                pass
+
+        configured = socketserver.TCPServer(("127.0.0.1", 0), ConfiguredServer)
+        cfg_port = configured.server_address[1]
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        threading.Thread(target=configured.serve_forever, daemon=True).start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                # Even if the user's .curlrc enables redirects, -q must ignore it.
+                (Path(tmp) / ".curlrc").write_text("location\n")
+                env = {**os.environ, "CURL_HOME": tmp, "HOME": tmp}
+
+                for op, model_id, expected_status in [
+                    ("unloading", "redirect307", 307),
+                    ("loading", "redirect308", 308),
+                    ("unloading", "ok-model", 200),
+                ]:
+                    cmd_json = subprocess.check_output(
+                        ["node", "-e",
+                         f"const M=require({json.dumps(str(ROOT / 'Model.js'))});"
+                         f"console.log(JSON.stringify(M.modelOpCommand('http://127.0.0.1:{cfg_port}', {json.dumps(op)}, {json.dumps(model_id)})))"],
+                        text=True,
+                    )
+                    argv = json.loads(cmd_json)
+                    res = subprocess.run(argv, capture_output=True, text=True, env=env, check=False)
+                    parsed = json.loads(subprocess.check_output(
+                        ["node", "-e",
+                         f"const M=require({json.dumps(str(ROOT / 'Model.js'))});"
+                         f"console.log(JSON.stringify(M.parseCurlResponse({json.dumps(res.stdout)}, {res.returncode})))"],
+                        text=True,
+                    ))
+                    self.assertEqual(parsed["status"], expected_status)
+
+            self.assertEqual(other_hits, [])
+            self.assertEqual(len(received), 3)
+        finally:
+            configured.shutdown()
+            configured.server_close()
+            other.shutdown()
+            other.server_close()
 
     def test_responses_are_bounded(self):
         self.assertIn("responseText.length > root.maxBytes", QML)

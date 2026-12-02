@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
@@ -49,7 +50,7 @@ Panel {
   property bool editing: false
   // Downloaded models, read when the panel opens and after a load or unload.
   property var catalog: []
-  // Model name -> { op: "loading" | "unloading", started, xhr } while a request runs.
+  // Model name -> { op: "loading" | "unloading", started, proc } while a request runs.
   property var modelOps: ({})
   // The last failed request, { op, name, message }; worded in a binding so
   // it follows a language switch.
@@ -150,40 +151,77 @@ Panel {
     return entry ? entry.op : ""
   }
 
-  // POST {"model_name": name} to /api/v1/load or /api/v1/unload. Loading a
-  // big model takes minutes, so the request gets MODEL_OP_TIMEOUT_MS (see
-  // expireModelOps) rather than the polling timeout; the answer is bounded.
-  function modelRequest(op, name) {
-    let target = root.server
-    if (target === "" || modelOps[name] || !Model.isModelId(name)) return
-    modelFailure = null
-    let xhr = new XMLHttpRequest()
-    setOp(name, { op: op, started: Date.now(), xhr: xhr })
-    xhr.onreadystatechange = function() {
-      if (xhr.readyState === XMLHttpRequest.LOADING && xhr.responseText.length > 65536) { xhr.abort(); return }
-      if (xhr.readyState !== XMLHttpRequest.DONE) return
-      if (target !== root.server) return
-      root.setOp(name, null)
-      if (xhr.status < 200 || xhr.status >= 300) {
-        let data = null
-        if (xhr.responseText.length <= 65536) {
-          try { data = JSON.parse(xhr.responseText) } catch (e) {}
+  Component {
+    id: modelOpProcess
+    Process {
+      id: proc
+      property string op: ""
+      property string modelName: ""
+      property string target: ""
+      property bool cancelled: false
+      property bool streamDone: false
+      property bool exited: false
+      property int exitCode: -1
+      property string body: ""
+      function maybeFinish() {
+        if (!exited || !streamDone) return
+        if (!cancelled && target === root.server) {
+          root.finishModelRequest(op, modelName, body, exitCode)
         }
-        root.modelFailure = { op: op, name: name, message: Model.errorMessage(data), status: xhr.status }
+        destroy()
       }
-      root.poll()
-      root.fetchCatalog()
+      stdout: StdioCollector {
+        waitForEnd: true
+        onStreamFinished: {
+          proc.body = text
+          proc.streamDone = true
+          proc.maybeFinish()
+        }
+      }
+      onExited: function(code) {
+        proc.exitCode = code
+        proc.exited = true
+        proc.maybeFinish()
+      }
     }
-    xhr.open("POST", target + (op === "loading" ? "/api/v1/load" : "/api/v1/unload"))
-    xhr.setRequestHeader("Content-Type", "application/json")
-    xhr.send(JSON.stringify({ model_name: name }))
   }
 
-  // Give up on a load or unload that has run too long; abort() reports it
-  // as failed through the request's own handler.
+  function finishModelRequest(op, name, stdout, exitCode) {
+    root.setOp(name, null)
+    let res = Model.parseCurlResponse(stdout, exitCode)
+    if (res.status < 200 || res.status >= 300) {
+      root.modelFailure = { op: op, name: name, message: Model.errorMessage(res.data), status: res.status }
+    }
+    root.poll()
+    root.fetchCatalog()
+  }
+
+  // POST {"model_name": name} to /api/v1/load or /api/v1/unload via curl with
+  // redirects disabled, so a 3xx from the configured server can never forward
+  // the action to another host. Loading a big model takes minutes, so it gets
+  // MODEL_OP_TIMEOUT_MS (see expireModelOps) rather than the polling timeout.
+  function modelRequest(op, name) {
+    let target = root.server
+    if (target === "" || modelOps[name]) return
+    let cmd = Model.modelOpCommand(target, op, name)
+    if (!cmd) return
+    modelFailure = null
+    let proc = modelOpProcess.createObject(root, {
+      op: op,
+      modelName: name,
+      target: target,
+      command: cmd,
+      running: true
+    })
+    if (!proc) return
+    setOp(name, { op: op, started: Date.now(), proc: proc })
+  }
+
+  // Give up on a load or unload that has run too long; stopping the process
+  // reports it as failed through its exit handler.
   function expireModelOps() {
     for (let name in modelOps) {
-      if (Date.now() - modelOps[name].started > Model.MODEL_OP_TIMEOUT_MS) modelOps[name].xhr.abort()
+      if (Date.now() - modelOps[name].started > Model.MODEL_OP_TIMEOUT_MS) modelOps[name].proc.running = false
     }
   }
 
@@ -219,7 +257,10 @@ Panel {
     health = null
     info = null
     catalog = []
-    for (let name in modelOps) modelOps[name].xhr.abort()
+    for (let name in modelOps) {
+      modelOps[name].proc.cancelled = true
+      modelOps[name].proc.running = false
+    }
     modelOps = ({})
     modelFailure = null
     online = false

@@ -50,12 +50,12 @@ omarchy plugin remove io.github.douglas.lemonitor
 
 ## Network access and privileges
 
-Lemonitor runs inside the Omarchy shell with your user's permissions. It starts no processes of its own except your browser, when you ask for the web monitor.
+Lemonitor runs inside the Omarchy shell with your user's permissions. It starts `curl` (with redirects disabled) when you load or unload a model, and your browser when you ask for the web monitor.
 
 It talks only to the server you set:
 
 - **Polling**, every `refreshSeconds` while it is in the bar (or only while the panel is open, with `backgroundPolling` off): `GET /api/v1/health`, `/api/v1/stats` and `/api/v1/system-stats`, plus `/api/v1/system-info` once per connection and `/api/v1/models` when the panel opens.
-- **Changes**, only when you ask: the unload button and the model picker send `POST /api/v1/unload` and `POST /api/v1/load`.
+- **Changes**, only when you ask: the unload button and the model picker send `POST /api/v1/unload` and `POST /api/v1/load` via `curl` with `.curlrc` and redirects disabled, so a redirect from the configured server is never followed to another host.
 
 Omarchy's guidelines prefer fixed HTTPS sources. Lemonitor deliberately accepts an address you choose, over plain http too, because Lemonade usually runs on your own machine or LAN without TLS. Use an `https://` address for a server elsewhere.
 
