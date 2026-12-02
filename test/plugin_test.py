@@ -50,7 +50,8 @@ class PlainTextTest(unittest.TestCase):
 
     def test_shared_sinks_are_plain_text(self):
         # tooltipText goes to Omarchy's PanelToolTip; PanelHero shows title and meta.
-        ui = Path.home() / ".local/share/omarchy/shell/Ui"
+        omarchy_root = Path(os.environ.get("OMARCHY_PATH", "")) if os.environ.get("OMARCHY_PATH") else Path.home() / ".local/share/omarchy"
+        ui = omarchy_root / "shell/Ui"
         for sink in ["PanelToolTip.qml", "PanelHero.qml", "WidgetButton.qml", "SearchableDropdown.qml"]:
             if (ui / sink).exists():
                 self.assertIn("Text.PlainText", (ui / sink).read_text(), sink)

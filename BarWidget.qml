@@ -146,9 +146,12 @@ Panel {
     modelOps = next
   }
 
+  function hasOp(name) {
+    return Object.prototype.hasOwnProperty.call(modelOps, name)
+  }
+
   function opFor(name) {
-    let entry = modelOps[name]
-    return entry ? entry.op : ""
+    return hasOp(name) ? modelOps[name].op : ""
   }
 
   Component {
@@ -202,7 +205,7 @@ Panel {
   // MODEL_OP_TIMEOUT_MS (see expireModelOps) rather than the polling timeout.
   function modelRequest(op, name) {
     let target = root.server
-    if (target === "" || modelOps[name]) return
+    if (target === "" || hasOp(name)) return
     let cmd = Model.modelOpCommand(target, op, name)
     if (!cmd) return
     modelFailure = null
@@ -210,11 +213,11 @@ Panel {
       op: op,
       modelName: name,
       target: target,
-      command: cmd,
-      running: true
+      command: cmd
     })
     if (!proc) return
     setOp(name, { op: op, started: Date.now(), proc: proc })
+    proc.running = true
   }
 
   // Give up on a load or unload that has run too long; stopping the process
@@ -335,6 +338,7 @@ Panel {
   }
 
   function openWebMonitor() {
+    if (server === "") return
     Quickshell.execDetached(["omarchy-launch-browser", server + "/#/monitor/performance"])
     close()
   }

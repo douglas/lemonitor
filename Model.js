@@ -145,7 +145,7 @@ function cleanModelList(raw) {
 // formatNumber follows the shell language.
 function loadOptions(catalog, loaded, formatNumber) {
   var fmt = formatNumber || function(v, d) { return v.toFixed(d) }
-  var have = {}
+  var have = Object.create(null)
   ;(loaded || []).forEach(function(m) { have[m.name] = true })
   return (catalog || []).filter(function(m) { return !have[m.id] }).sort(function(a, b) {
     return a.id.toLowerCase() < b.id.toLowerCase() ? -1 : 1
